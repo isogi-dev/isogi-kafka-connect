@@ -62,6 +62,35 @@ rpk connect run redpanda-connect/pipeline.yaml
 mvn -B verify
 ```
 
+### End-to-End Test (Kafka -> Kafka Connect -> Isogi -> Postgres -> DuckDB -> Parquet)
+
+[e2e/run_e2e.py](e2e/run_e2e.py) runs a full local pipeline with real Apache Kafka 4.x (KRaft), Kafka Connect loading the shaded plugin JAR, Isogi, Postgres 16, and DuckDB:
+
+1. Applies `features.yaml` and starts Isogi, Kafka, and Kafka Connect (`batch.size=4`).
+2. Produces 8 transaction events + 1 tombstone to topic `transactions`.
+3. Verifies Postgres tables (`feature_registry`, `online_features`, `engine_tile_state`, drained `offline_outbox`).
+4. Queries `POST /v1/features/online` (including 1h sliding-window eviction and unseen entity).
+5. Builds a 9-row labeled training dataset via `POST /v1/features/offline` (`ASOF LEFT JOIN`) and asserts zero future leakage plus online/offline parity.
+6. Exports offline history to Parquet via `isogi materialize`.
+
+Run locally (macOS with Homebrew `kafka`, `openjdk@17`, `postgresql@16`, `duckdb`, and sibling `../feature_store` release binary):
+
+```bash
+mvn -B -DskipTests package
+python3 e2e/run_e2e.py
+```
+
+Override paths or ports via environment variables (`ISOGI_BIN`, `FEATURES_YAML`, `CONNECTOR_JAR`, `KAFKA_BIN`, `JAVA_HOME`, `DUCKDB_LIB_DIR`, `DATABASE_URL`, `RESET_DB`, `WORK_DIR`).
+
+### CI & Daily Runs
+
+- **[.github/workflows/ci.yml](.github/workflows/ci.yml)** — Fast unit/build check (`mvn -B verify`) on every push and pull request.
+- **[.github/workflows/e2e.yml](.github/workflows/e2e.yml)** — Full end-to-end test against `isogi-dev/isogi` running:
+  - **Daily** at `04:17 UTC` (catches upstream Isogi regressions automatically)
+  - **On demand** via `workflow_dispatch` (accepts an `isogi_ref` branch/tag/SHA input)
+  - **On `main` pushes** touching `src/**`, `pom.xml`, `e2e/**`, or `.github/workflows/e2e.yml`
+  - Uploads `training_dataset.csv`, `offline_history.parquet`, and service logs as artifacts for 7 days.
+
 ## License
 
 Licensed under the [Apache License 2.0](LICENSE).

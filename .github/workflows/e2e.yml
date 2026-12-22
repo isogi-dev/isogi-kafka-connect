@@ -1,0 +1,128 @@
+name: E2E (Kafka Connect -> Isogi -> Postgres -> DuckDB)
+
+on:
+  schedule:
+    # Daily compatibility check at 04:17 UTC (off-the-hour to avoid runner spikes).
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+    inputs:
+      isogi_ref:
+        description: "Git ref (branch, tag, or SHA) of isogi-dev/isogi to test against"
+        required: false
+        default: main
+        type: string
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "pom.xml"
+      - "e2e/**"
+      - ".github/workflows/e2e.yml"
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KAFKA_VERSION: "4.4.0"
+  SCALA_VERSION: "2.13"
+  DUCKDB_VERSION: "v2.0.1"
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: fs
+          POSTGRES_PASSWORD: fs
+          POSTGRES_DB: isogi_kafka_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fs -d isogi_kafka_e2e"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    steps:
+      - name: Checkout isogi-kafka-connect
+        uses: actions/checkout@v4
+
+      - name: Checkout isogi
+        uses: actions/checkout@v4
+        with:
+          repository: isogi-dev/isogi
+          ref: ${{ inputs.isogi_ref || 'main' }}
+          path: vendor/isogi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Build shaded Kafka Connect plugin JAR
+        run: mvn -B -DskipTests package
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: vendor/isogi
+
+      - name: Install libduckdb
+        run: |
+          mkdir -p /tmp/libduckdb
+          curl -sSfL "https://github.com/duckdb/duckdb/releases/download/${DUCKDB_VERSION}/duckdb-shared-libs-linux-amd64.tar.gz" | tar -xz -C /tmp/libduckdb
+          LIB_DIR="$(dirname "$(find /tmp/libduckdb -name 'libduckdb.so' -print -quit)")"
+          echo "DUCKDB_LIB_DIR=${LIB_DIR}" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=${LIB_DIR}" >> "$GITHUB_ENV"
+
+      - name: Build Isogi release binary
+        working-directory: vendor/isogi
+        run: cargo build --release --bin isogi
+
+      - name: Cache Apache Kafka
+        id: cache-kafka
+        uses: actions/cache@v4
+        with:
+          path: /tmp/kafka
+          key: kafka-${{ env.SCALA_VERSION }}-${{ env.KAFKA_VERSION }}
+
+      - name: Download Apache Kafka
+        if: steps.cache-kafka.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/kafka
+          curl -sSfL "https://archive.apache.org/dist/kafka/${KAFKA_VERSION}/kafka_${SCALA_VERSION}-${KAFKA_VERSION}.tgz" \
+            | tar -xz --strip-components=1 -C /tmp/kafka
+
+      - name: Run full end-to-end pipeline test
+        env:
+          ISOGI_BIN: ${{ github.workspace }}/vendor/isogi/target/release/isogi
+          FEATURES_YAML: ${{ github.workspace }}/vendor/isogi/features.yaml
+          CONNECTOR_JAR: ${{ github.workspace }}/target/isogi-kafka-connect-0.1.0-alpha.jar
+          KAFKA_BIN: /tmp/kafka/bin
+          DATABASE_URL: postgres://fs:fs@localhost:5432/isogi_kafka_e2e
+          RESET_DB: "0"
+          WORK_DIR: ${{ github.workspace }}/e2e/runtime
+        run: python3 e2e/run_e2e.py
+
+      - name: Upload E2E datasets and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-artifacts
+          retention-days: 7
+          path: |
+            e2e/runtime/training_labels.csv
+            e2e/runtime/training_dataset.csv
+            e2e/runtime/training_dataset.json
+            e2e/runtime/offline_history.parquet
+            e2e/runtime/logs/
