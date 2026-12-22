@@ -1,0 +1,43 @@
+# Zero-JVM Redpanda Connect (Benthos) pipeline streaming a Kafka/Redpanda topic
+# straight into Isogi's batched HTTP ingest endpoint (POST /v1/ingest).
+#
+# Run:
+#   rpk connect run redpanda-connect/pipeline.yaml
+
+input:
+  kafka_franz:
+    seed_brokers:
+      - localhost:9092
+    topics:
+      - transactions
+    consumer_group: isogi-ingest
+    batching:
+      count: 500
+      period: 50ms
+
+pipeline:
+  processors:
+    - mapping: |
+        root = {
+          "feature_view": "user_transactions_1h",
+          "entity_key": this.user_id.string(),
+          "timestamp": this.timestamp,
+          "values": {
+            "amount": this.amount.number()
+          }
+        }
+    - archive:
+        format: json_array
+    - mapping: |
+        root = { "events": this }
+
+output:
+  http_client:
+    url: http://localhost:8080/v1/ingest
+    verb: POST
+    headers:
+      Content-Type: application/json
+    retries: 3
+    retry_period: 250ms
+    max_retry_backoff: 5s
+    timeout: 10s

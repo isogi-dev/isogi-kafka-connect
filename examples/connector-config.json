@@ -1,0 +1,22 @@
+{
+  "name": "isogi-transactions-sink",
+  "config": {
+    "connector.class": "dev.isogi.connect.IsogiSinkConnector",
+    "tasks.max": "2",
+    "topics": "transactions",
+    "isogi.url": "http://localhost:8080",
+    "isogi.feature.view": "user_transactions_1h",
+    "entity.key.field": "user_id",
+    "timestamp.field": "timestamp",
+    "value.fields": "amount",
+    "batch.size": "500",
+    "max.retries": "3",
+    "retry.backoff.ms": "250",
+    "http.timeout.ms": "10000",
+    "key.converter": "org.apache.kafka.connect.storage.StringConverter",
+    "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "value.converter.schemas.enable": "false",
+    "errors.tolerance": "all",
+    "errors.deadletterqueue.topic.name": "transactions-dlq"
+  }
+}
