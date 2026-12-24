@@ -85,7 +85,7 @@ Override paths or ports via environment variables (`ISOGI_BIN`, `FEATURES_YAML`,
 ### CI & Daily Runs
 
 - **[.github/workflows/ci.yml](.github/workflows/ci.yml)** — Fast unit/build check (`mvn -B verify`) on every push and pull request.
-- **[.github/workflows/e2e.yml](.github/workflows/e2e.yml)** — Full end-to-end test against `isogi-dev/isogi` running:
+- **[.github/workflows/e2e.yml](.github/workflows/e2e.yml)** — Full end-to-end test against `isogi-dev/isogi` covering **both DuckDB and ClickHouse offline stores** (`OFFLINE_STORE=duckdb|clickhouse`), running:
   - **Daily** at `04:17 UTC` (catches upstream Isogi regressions automatically)
   - **On demand** via `workflow_dispatch` (accepts an `isogi_ref` branch/tag/SHA input)
   - **On `main` pushes** touching `src/**`, `pom.xml`, `e2e/**`, or `.github/workflows/e2e.yml`

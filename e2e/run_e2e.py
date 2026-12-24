@@ -107,6 +107,37 @@ TRAINING_LABELS_CSV = WORK_DIR / "training_labels.csv"
 TRAINING_DATASET_CSV = WORK_DIR / "training_dataset.csv"
 TRAINING_DATASET_JSON = WORK_DIR / "training_dataset.json"
 
+OFFLINE_STORE = os.environ.get("OFFLINE_STORE", "duckdb").strip().lower()
+CLICKHOUSE_URL = os.environ.get("CLICKHOUSE_URL", "")
+CLICKHOUSE_DB = os.environ.get("CLICKHOUSE_DB", "isogi_e2e")
+CLICKHOUSE_TABLE = os.environ.get("CLICKHOUSE_TABLE", "offline_feature_history")
+CLICKHOUSE_USER = os.environ.get("CLICKHOUSE_USER", "")
+CLICKHOUSE_PASSWORD = os.environ.get("CLICKHOUSE_PASSWORD", "")
+
+
+def offline_store_args():
+    if OFFLINE_STORE == "clickhouse":
+        if not CLICKHOUSE_URL:
+            raise ValueError("CLICKHOUSE_URL is required when OFFLINE_STORE=clickhouse")
+        args = [
+            "--offline-store",
+            "clickhouse",
+            "--clickhouse-url",
+            CLICKHOUSE_URL,
+            "--clickhouse-db",
+            CLICKHOUSE_DB,
+            "--clickhouse-table",
+            CLICKHOUSE_TABLE,
+        ]
+        if CLICKHOUSE_USER:
+            args.extend(["--clickhouse-user", CLICKHOUSE_USER])
+        if CLICKHOUSE_PASSWORD:
+            args.extend(["--clickhouse-password", CLICKHOUSE_PASSWORD])
+        return args
+    if OFFLINE_STORE == "duckdb":
+        return ["--offline-store", "duckdb", "--duckdb-path", str(DUCKDB_PATH)]
+    raise ValueError(f"Unsupported OFFLINE_STORE '{OFFLINE_STORE}' (expected duckdb or clickhouse)")
+
 
 def kafka_tool(name: str) -> str:
     """Resolve Kafka CLI name across Homebrew (no .sh) and Apache tarball (.sh)."""
@@ -365,7 +396,7 @@ value.converter.schemas.enable=false
         )
         print(f"  cluster_id={cluster_id}")
 
-        print("3) Starting Isogi server...")
+        print(f"3) Starting Isogi server (offline_store={OFFLINE_STORE})...")
         isogi_log = open(LOG_DIR / "isogi.log", "w")
         log_files.append(isogi_log)
         procs["isogi"] = subprocess.Popen(
@@ -376,8 +407,7 @@ value.converter.schemas.enable=false
                 str(FEATURES_YAML),
                 "--database-url",
                 DB_URL,
-                "--duckdb-path",
-                str(DUCKDB_PATH),
+                *offline_store_args(),
                 "--bind",
                 f"127.0.0.1:{ISOGI_PORT}",
             ],
@@ -386,6 +416,7 @@ value.converter.schemas.enable=false
             stderr=subprocess.STDOUT,
         )
         health0 = wait_for_http(f"{ISOGI_URL}/health", label="Isogi")
+        assert health0.get("offline_store") == OFFLINE_STORE, f"unexpected offline_store: {health0}"
         print(f"  Isogi ready: {json.dumps(health0)}")
 
         print("4) Starting Apache Kafka (KRaft)...")
@@ -654,14 +685,13 @@ value.converter.schemas.enable=false
                 f"sum={on_row['features']['txn_sum_1h']})"
             )
 
-        print("\n12) Stopping Isogi & materializing DuckDB offline history to Parquet...")
+        print(f"\n12) Stopping Isogi & materializing {OFFLINE_STORE} offline history to Parquet...")
         stop_proc(procs.pop("isogi"), "isogi")
         mat_res = run(
             [
                 str(ISOGI_BIN),
                 "materialize",
-                "--duckdb-path",
-                str(DUCKDB_PATH),
+                *offline_store_args(),
                 "--output",
                 str(PARQUET_PATH),
                 "--feature-view",

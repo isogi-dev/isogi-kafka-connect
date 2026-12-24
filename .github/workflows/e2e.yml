@@ -1,4 +1,4 @@
-name: E2E (Kafka Connect -> Isogi -> Postgres -> DuckDB)
+name: E2E (Kafka Connect -> Isogi -> Postgres -> DuckDB / ClickHouse)
 
 on:
   schedule:
@@ -47,6 +47,21 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
+
+      clickhouse:
+        image: clickhouse/clickhouse-server:24.8-alpine
+        env:
+          CLICKHOUSE_DB: isogi_e2e
+          CLICKHOUSE_USER: isogi
+          CLICKHOUSE_PASSWORD: isogi
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+        ports:
+          - 8123:8123
+        options: >-
+          --health-cmd "wget -qO- http://localhost:8123/ping | grep -q Ok"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 15
 
     steps:
       - name: Checkout isogi-kafka-connect
@@ -103,7 +118,7 @@ jobs:
           curl -sSfL "https://archive.apache.org/dist/kafka/${KAFKA_VERSION}/kafka_${SCALA_VERSION}-${KAFKA_VERSION}.tgz" \
             | tar -xz --strip-components=1 -C /tmp/kafka
 
-      - name: Run full end-to-end pipeline test
+      - name: Run full end-to-end pipeline test (DuckDB offline store)
         env:
           ISOGI_BIN: ${{ github.workspace }}/vendor/isogi/target/release/isogi
           FEATURES_YAML: ${{ github.workspace }}/vendor/isogi/features.yaml
@@ -111,7 +126,26 @@ jobs:
           KAFKA_BIN: /tmp/kafka/bin
           DATABASE_URL: postgres://fs:fs@localhost:5432/isogi_kafka_e2e
           RESET_DB: "0"
+          OFFLINE_STORE: duckdb
           WORK_DIR: ${{ github.workspace }}/e2e/runtime
+        run: python3 e2e/run_e2e.py
+
+      - name: Run full end-to-end pipeline test (ClickHouse offline store)
+        env:
+          ISOGI_BIN: ${{ github.workspace }}/vendor/isogi/target/release/isogi
+          FEATURES_YAML: ${{ github.workspace }}/vendor/isogi/features.yaml
+          CONNECTOR_JAR: ${{ github.workspace }}/target/isogi-kafka-connect-0.1.0-alpha.jar
+          KAFKA_BIN: /tmp/kafka/bin
+          DATABASE_URL: postgres://fs:fs@localhost:5432/isogi_kafka_e2e_ch
+          RESET_DB: "1"
+          OFFLINE_STORE: clickhouse
+          CLICKHOUSE_URL: http://localhost:8123
+          CLICKHOUSE_DB: isogi_e2e
+          CLICKHOUSE_TABLE: offline_feature_history_e2e
+          CLICKHOUSE_USER: isogi
+          CLICKHOUSE_PASSWORD: isogi
+          KAFKA_TOPIC: transactions-ch
+          WORK_DIR: ${{ github.workspace }}/e2e/runtime-clickhouse
         run: python3 e2e/run_e2e.py
 
       - name: Upload E2E datasets and logs
@@ -126,3 +160,6 @@ jobs:
             e2e/runtime/training_dataset.json
             e2e/runtime/offline_history.parquet
             e2e/runtime/logs/
+            e2e/runtime-clickhouse/training_dataset.csv
+            e2e/runtime-clickhouse/offline_history.parquet
+            e2e/runtime-clickhouse/logs/

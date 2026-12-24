@@ -1,5 +1,5 @@
 /target/
-/e2e/runtime/
+/e2e/runtime*/
 .DS_Store
 *.iml
 .idea/
