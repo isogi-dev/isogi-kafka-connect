@@ -1,3 +1,5 @@
+__pycache__/
+*.pyc
 /target/
 /e2e/runtime*/
 .DS_Store
